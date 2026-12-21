@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -272,26 +273,54 @@ func CashExport(lastSync time.Time, src CashSource, movieService movieexport.Use
 		return fmt.Errorf("CashExport: ExportList failed: %w", err)
 	}
 
-	dates := list.Body.ExportResponse.Document.Data.Dates.Date
-	l.Info("dates to process", "count", len(dates))
+	listed := list.Body.ExportResponse.Document.Data.Dates.Date
+	listedDates := make([]string, 0, len(listed))
+	for _, d := range listed {
+		listedDates = append(listedDates, d.UpdatedDate)
+	}
+	dates := datesToProcess(listedDates, time.Now())
+	l.Info("dates to process", "count", len(dates), "listed", len(listedDates))
 
 	var failed []error
 
 	for i, d := range dates {
-		t, parseErr := time.Parse("2006-01-02", d.UpdatedDate)
+		t, parseErr := time.Parse("2006-01-02", d)
 		if parseErr != nil {
-			l.Warn("skipping unparseable date", "date", d.UpdatedDate, "err", parseErr)
+			l.Warn("skipping unparseable date", "date", d, "err", parseErr)
 			continue
 		}
-		l.Info("processing date", "progress", fmt.Sprintf("%d/%d", i+1, len(dates)), "date", d.UpdatedDate, "reports", d.NumberOfCashreports)
+		l.Info("processing date", "progress", fmt.Sprintf("%d/%d", i+1, len(dates)), "date", d)
 		if err := CashExportWithDate(t, src, movieService, theatreService, base); err != nil {
-			l.Error("cash report export failed for date", "date", d.UpdatedDate, "err", err)
+			l.Error("cash report export failed for date", "date", d, "err", err)
 			failed = append(failed, err)
 		}
 	}
 
 	l.Info("completed", "dates", len(dates), "failed", len(failed), "duration", time.Since(start).Round(time.Second).String())
 	return errors.Join(failed...)
+}
+
+// datesToProcess returns the dates CashExport should fetch: the dates BioGuiden's
+// list export reports plus today and yesterday, sorted and without duplicates.
+// BioGuiden's list only shows a day from the day after, so reports approved today
+// would otherwise be missed. Already imported reports are skipped by
+// CashExportWithDate, so re-fetching these two days is harmless.
+func datesToProcess(listed []string, now time.Time) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(d string) {
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	for _, d := range listed {
+		add(d)
+	}
+	add(now.AddDate(0, 0, -1).Format("2006-01-02"))
+	add(now.Format("2006-01-02"))
+	sort.Strings(out)
+	return out
 }
 
 // CashExportWithDate imports all cash reports updated on updatedDate from one source.
