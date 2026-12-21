@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -29,8 +30,12 @@ func (f *fakeCash) ExportList(start, _ time.Time) (*entity.CashReportsDistributo
 	return &r, err
 }
 
-func (f *fakeCash) Export(_ time.Time) (*entity.CashReportsDistributoristExport, error) {
+func (f *fakeCash) Export(date time.Time) (*entity.CashReportsDistributoristExport, error) {
 	var r entity.CashReportsDistributoristExport
+	if date.Format("2006-01-02") != "2026-01-02" { // only the listed date has reports
+		err := xml.Unmarshal([]byte(`<Envelope><Body><ExportResponse><document><data><cashreports/></data></document></ExportResponse></Body></Envelope>`), &r)
+		return &r, err
+	}
 	err := xml.Unmarshal([]byte(`<Envelope><Body><ExportResponse><document><data><cashreports>
 <cashreport id="1"><cashreport-number>0423-000000000001-gdp</cashreport-number>
 <salon><fkb-number>1</fkb-number></salon>
@@ -208,5 +213,23 @@ func TestTicketCategory(t *testing.T) {
 		if got := ticketCategory(tc.typeID, tc.spec, tc.legacy); got != tc.want {
 			t.Errorf("ticketCategory(%q,%q,%q) = %q, want %q", tc.typeID, tc.spec, tc.legacy, got, tc.want)
 		}
+	}
+}
+
+func TestDatesToProcessAddsTodayAndYesterday(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.Local)
+	got := datesToProcess([]string{"2026-12-18", "2026-12-20", "2026-12-18"}, now)
+	want := []string{"2026-12-18", "2026-12-20", "2026-12-21"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestDatesToProcessWithEmptyList(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.Local)
+	got := datesToProcess(nil, now)
+	want := []string{"2026-12-20", "2026-12-21"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
